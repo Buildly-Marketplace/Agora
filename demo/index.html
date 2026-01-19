@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agora - Real-time Transcription & Translation Demo</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        :root {
+            --primary: #4f46e5;
+            --primary-dark: #4338ca;
+            --success: #22c55e;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --bg: #0f172a;
+            --bg-card: #1e293b;
+            --bg-input: #334155;
+            --text: #f8fafc;
+            --text-muted: #94a3b8;
+            --border: #475569;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        header h1 {
+            font-size: 2rem;
+            margin-bottom: 8px;
+            background: linear-gradient(135deg, #4f46e5, #7c3aed);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        header p {
+            color: var(--text-muted);
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 350px 1fr;
+            gap: 20px;
+        }
+
+        @media (max-width: 900px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background: var(--bg-card);
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid var(--border);
+        }
+
+        .card h2 {
+            font-size: 1.1rem;
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .card h2 .icon {
+            width: 20px;
+            height: 20px;
+        }
+
+        /* Controls Panel */
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .form-group label {
+            font-size: 0.875rem;
+            color: var(--text-muted);
+        }
+
+        input, select {
+            padding: 10px 14px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--bg-input);
+            color: var(--text);
+            font-size: 0.95rem;
+        }
+
+        input:focus, select:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        .btn {
+            padding: 12px 20px;
+            border-radius: 8px;
+            border: none;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: var(--primary);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: var(--primary-dark);
+        }
+
+        .btn-danger {
+            background: var(--danger);
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #dc2626;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-record {
+            width: 100%;
+            padding: 16px;
+            font-size: 1.1rem;
+        }
+
+        .btn-record.recording {
+            background: var(--danger);
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.02); }
+        }
+
+        /* Status Indicators */
+        .status-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px;
+            background: var(--bg);
+            border-radius: 8px;
+            font-size: 0.9rem;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--text-muted);
+        }
+
+        .status-dot.connected {
+            background: var(--success);
+        }
+
+        .status-dot.recording {
+            background: var(--danger);
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        /* Transcript Panel */
+        .transcript-panel {
+            display: flex;
+            flex-direction: column;
+            height: 600px;
+        }
+
+        .transcript-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+
+        .transcript-controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .transcript-scroll {
+            flex: 1;
+            overflow-y: auto;
+            padding-right: 10px;
+        }
+
+        .transcript-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .transcript-scroll::-webkit-scrollbar-track {
+            background: var(--bg);
+            border-radius: 3px;
+        }
+
+        .transcript-scroll::-webkit-scrollbar-thumb {
+            background: var(--border);
+            border-radius: 3px;
+        }
+
+        .transcript-segment {
+            padding: 14px;
+            margin-bottom: 12px;
+            background: var(--bg);
+            border-radius: 10px;
+            border-left: 3px solid var(--primary);
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .segment-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            font-size: 0.8rem;
+        }
+
+        .segment-speaker {
+            font-weight: 600;
+            color: var(--primary);
+        }
+
+        .segment-meta {
+            color: var(--text-muted);
+            display: flex;
+            gap: 10px;
+        }
+
+        .segment-text {
+            font-size: 1rem;
+            line-height: 1.6;
+            margin-bottom: 8px;
+        }
+
+        .segment-translation {
+            padding-top: 10px;
+            border-top: 1px dashed var(--border);
+            margin-top: 10px;
+        }
+
+        .translation-label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            margin-bottom: 4px;
+        }
+
+        .translation-text {
+            color: var(--warning);
+            font-style: italic;
+        }
+
+        /* Audio Visualizer */
+        .visualizer-container {
+            margin-top: 16px;
+            padding: 12px;
+            background: var(--bg);
+            border-radius: 8px;
+        }
+
+        .visualizer {
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            height: 40px;
+            gap: 3px;
+        }
+
+        .visualizer-bar {
+            width: 4px;
+            background: var(--primary);
+            border-radius: 2px;
+            transition: height 0.05s;
+        }
+
+        /* Empty State */
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: var(--text-muted);
+        }
+
+        .empty-state svg {
+            width: 64px;
+            height: 64px;
+            margin-bottom: 16px;
+            opacity: 0.5;
+        }
+
+        /* Stats Footer */
+        .stats-footer {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border);
+        }
+
+        .stat-item {
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--primary);
+        }
+
+        .stat-label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        /* Toast Notifications */
+        .toast-container {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 1000;
+        }
+
+        .toast {
+            padding: 12px 20px;
+            border-radius: 8px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            animation: slideInRight 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        @keyframes slideInRight {
+            from {
+                opacity: 0;
+                transform: translateX(100px);
+            }
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        .toast.success {
+            border-color: var(--success);
+        }
+
+        .toast.error {
+            border-color: var(--danger);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎙️ Agora Real-time Transcription</h1>
+            <p>Speak into your microphone to see live transcription and translation</p>
+        </header>
+
+        <div class="grid">
+            <!-- Left Panel: Controls -->
+            <div class="controls-column">
+                <div class="card">
+                    <h2>
+                        <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                        </svg>
+                        Settings
+                    </h2>
+
+                    <div class="controls">
+                        <div class="form-group">
+                            <label>Your Name</label>
+                            <input type="text" id="participantName" value="Speaker" placeholder="Enter your name">
+                        </div>
+
+                        <div class="form-group">
+                            <label>Meeting ID</label>
+                            <input type="text" id="meetingId" value="demo-meeting-001" placeholder="Meeting ID">
+                        </div>
+
+                        <div class="form-group">
+                            <label>Translate To</label>
+                            <select id="targetLanguage">
+                                <option value="">No Translation</option>
+                                <option value="es" selected>Spanish (Español)</option>
+                                <option value="fr">French (Français)</option>
+                                <option value="de">German (Deutsch)</option>
+                                <option value="pt">Portuguese (Português)</option>
+                                <option value="zh">Chinese (中文)</option>
+                                <option value="ja">Japanese (日本語)</option>
+                                <option value="ko">Korean (한국어)</option>
+                                <option value="ar">Arabic (العربية)</option>
+                                <option value="ru">Russian (Русский)</option>
+                            </select>
+                        </div>
+
+                        <div class="status-row">
+                            <span class="status-dot" id="connectionStatus"></span>
+                            <span id="connectionText">Disconnected</span>
+                        </div>
+
+                        <button class="btn btn-primary btn-record" id="recordBtn" disabled>
+                            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+                            </svg>
+                            <span>Start Recording</span>
+                        </button>
+
+                        <div class="visualizer-container">
+                            <div class="visualizer" id="visualizer">
+                                <!-- Bars will be added dynamically -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card" style="margin-top: 20px;">
+                    <h2>
+                        <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+                        </svg>
+                        Statistics
+                    </h2>
+                    <div class="stats-footer">
+                        <div class="stat-item">
+                            <div class="stat-value" id="statSegments">0</div>
+                            <div class="stat-label">Segments</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="statWords">0</div>
+                            <div class="stat-label">Words</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="statDuration">0:00</div>
+                            <div class="stat-label">Duration</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Transcript -->
+            <div class="card transcript-panel">
+                <div class="transcript-header">
+                    <h2>
+                        <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                        </svg>
+                        Live Transcript
+                    </h2>
+                    <div class="transcript-controls">
+                        <button class="btn btn-primary" id="clearBtn" style="padding: 8px 14px; font-size: 0.875rem;">
+                            Clear
+                        </button>
+                        <button class="btn btn-primary" id="exportBtn" style="padding: 8px 14px; font-size: 0.875rem;">
+                            Export
+                        </button>
+                    </div>
+                </div>
+
+                <div class="transcript-scroll" id="transcriptContainer">
+                    <div class="empty-state" id="emptyState">
+                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+                        </svg>
+                        <p>Click "Start Recording" to begin transcription</p>
+                        <p style="font-size: 0.875rem; margin-top: 8px;">Make sure your microphone is enabled</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script>
+        // Configuration
+        const TRANSCRIPTION_URL = 'http://localhost:9000';
+        const AI_GATEWAY_URL = 'http://localhost:9100';
+
+        // State
+        let socket = null;
+        let mediaRecorder = null;
+        let audioContext = null;
+        let analyser = null;
+        let isRecording = false;
+        let recordingStartTime = null;
+        let segmentCount = 0;
+        let wordCount = 0;
+        let participantId = 'participant-' + Math.random().toString(36).substr(2, 9);
+
+        // DOM Elements
+        const recordBtn = document.getElementById('recordBtn');
+        const connectionStatus = document.getElementById('connectionStatus');
+        const connectionText = document.getElementById('connectionText');
+        const transcriptContainer = document.getElementById('transcriptContainer');
+        const emptyState = document.getElementById('emptyState');
+        const visualizer = document.getElementById('visualizer');
+        const clearBtn = document.getElementById('clearBtn');
+        const exportBtn = document.getElementById('exportBtn');
+
+        // Initialize visualizer bars
+        for (let i = 0; i < 32; i++) {
+            const bar = document.createElement('div');
+            bar.className = 'visualizer-bar';
+            bar.style.height = '4px';
+            visualizer.appendChild(bar);
+        }
+        const visualizerBars = document.querySelectorAll('.visualizer-bar');
+
+        // Toast notifications
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            document.getElementById('toastContainer').appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
+
+        // Connect to transcription service
+        function connectSocket() {
+            socket = io(TRANSCRIPTION_URL, {
+                transports: ['websocket', 'polling']
+            });
+
+            socket.on('connect', () => {
+                console.log('Connected to transcription service');
+                connectionStatus.className = 'status-dot connected';
+                connectionText.textContent = 'Connected';
+                recordBtn.disabled = false;
+                showToast('Connected to transcription service', 'success');
+            });
+
+            socket.on('disconnect', () => {
+                console.log('Disconnected from transcription service');
+                connectionStatus.className = 'status-dot';
+                connectionText.textContent = 'Disconnected';
+                recordBtn.disabled = true;
+                stopRecording();
+            });
+
+            socket.on('status', (data) => {
+                console.log('Service status:', data);
+            });
+
+            socket.on('joined', (data) => {
+                console.log('Joined meeting:', data);
+                showToast(`Joined meeting: ${data.meeting_id}`, 'success');
+            });
+
+            socket.on('transcription', (data) => {
+                console.log('Received transcription:', data);
+                handleTranscription(data);
+            });
+
+            socket.on('meeting_event', (event) => {
+                console.log('Meeting event:', event);
+                if (event.event_type === 'transcription.segment') {
+                    handleTranscription(event.payload);
+                }
+            });
+
+            socket.on('error', (data) => {
+                console.error('Socket error:', data);
+                showToast(`Error: ${data.message}`, 'error');
+            });
+        }
+
+        // Handle incoming transcription
+        function handleTranscription(data) {
+            if (!data || !data.text) return;
+
+            // Hide empty state
+            emptyState.style.display = 'none';
+
+            // Update stats
+            segmentCount++;
+            wordCount += data.text.split(/\s+/).length;
+            updateStats();
+
+            // Create segment element
+            const segment = document.createElement('div');
+            segment.className = 'transcript-segment';
+
+            const targetLang = document.getElementById('targetLanguage').value;
+            const translationHtml = data.translation ? `
+                <div class="segment-translation">
+                    <div class="translation-label">Translation (${targetLang.toUpperCase()})</div>
+                    <div class="translation-text">${data.translation}</div>
+                </div>
+            ` : '';
+
+            segment.innerHTML = `
+                <div class="segment-header">
+                    <span class="segment-speaker">${data.speaker_name || 'Speaker'}</span>
+                    <span class="segment-meta">
+                        <span>${data.language?.toUpperCase() || 'EN'}</span>
+                        <span>${new Date().toLocaleTimeString()}</span>
+                    </span>
+                </div>
+                <div class="segment-text">${data.text}</div>
+                ${translationHtml}
+            `;
+
+            transcriptContainer.appendChild(segment);
+            transcriptContainer.scrollTop = transcriptContainer.scrollHeight;
+        }
+
+        // Update statistics
+        function updateStats() {
+            document.getElementById('statSegments').textContent = segmentCount;
+            document.getElementById('statWords').textContent = wordCount;
+
+            if (recordingStartTime) {
+                const elapsed = Math.floor((Date.now() - recordingStartTime) / 1000);
+                const minutes = Math.floor(elapsed / 60);
+                const seconds = elapsed % 60;
+                document.getElementById('statDuration').textContent = 
+                    `${minutes}:${seconds.toString().padStart(2, '0')}`;
+            }
+        }
+
+        // Start recording
+        async function startRecording() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: {
+                        channelCount: 1,
+                        sampleRate: 16000,
+                        echoCancellation: true,
+                        noiseSuppression: true
+                    }
+                });
+
+                // Set up audio context for visualization
+                audioContext = new AudioContext();
+                analyser = audioContext.createAnalyser();
+                const source = audioContext.createMediaStreamSource(stream);
+                source.connect(analyser);
+                analyser.fftSize = 64;
+
+                // Start visualization
+                visualize();
+
+                // Join meeting
+                const meetingId = document.getElementById('meetingId').value;
+                const participantName = document.getElementById('participantName').value;
+                const targetLang = document.getElementById('targetLanguage').value;
+
+                socket.emit('join_meeting', {
+                    meeting_id: meetingId,
+                    participant_id: participantId,
+                    name: participantName,
+                    language: 'en',
+                    target_language: targetLang
+                });
+
+                // Set up MediaRecorder
+                mediaRecorder = new MediaRecorder(stream, {
+                    mimeType: 'audio/webm;codecs=opus'
+                });
+
+                // Collect audio chunks
+                const chunks = [];
+                let chunkStartTime = Date.now();
+
+                mediaRecorder.ondataavailable = async (event) => {
+                    if (event.data.size > 0) {
+                        chunks.push(event.data);
+                        
+                        // Send every 2 seconds
+                        if (Date.now() - chunkStartTime >= 2000) {
+                            const blob = new Blob(chunks, { type: 'audio/webm' });
+                            chunks.length = 0;
+                            chunkStartTime = Date.now();
+
+                            // Convert to base64 and send
+                            const reader = new FileReader();
+                            reader.onloadend = () => {
+                                const base64Audio = reader.result.split(',')[1];
+                                
+                                socket.emit('audio_chunk', {
+                                    meeting_id: meetingId,
+                                    participant_id: participantId,
+                                    audio: base64Audio,
+                                    format: 'webm',
+                                    sample_rate: 16000,
+                                    target_language: document.getElementById('targetLanguage').value
+                                });
+                            };
+                            reader.readAsDataURL(blob);
+                        }
+                    }
+                };
+
+                mediaRecorder.start(500); // Collect in 500ms chunks
+                isRecording = true;
+                recordingStartTime = Date.now();
+
+                recordBtn.classList.add('recording');
+                recordBtn.innerHTML = `
+                    <svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24">
+                        <rect x="6" y="6" width="12" height="12" rx="2"/>
+                    </svg>
+                    <span>Stop Recording</span>
+                `;
+
+                // Update duration timer
+                setInterval(() => {
+                    if (isRecording) updateStats();
+                }, 1000);
+
+                showToast('Recording started', 'success');
+            } catch (err) {
+                console.error('Error starting recording:', err);
+                showToast(`Microphone error: ${err.message}`, 'error');
+            }
+        }
+
+        // Stop recording
+        function stopRecording() {
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+                mediaRecorder.stream.getTracks().forEach(track => track.stop());
+            }
+            
+            if (audioContext) {
+                audioContext.close();
+            }
+
+            isRecording = false;
+
+            recordBtn.classList.remove('recording');
+            recordBtn.innerHTML = `
+                <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+                </svg>
+                <span>Start Recording</span>
+            `;
+
+            // Reset visualizer
+            visualizerBars.forEach(bar => bar.style.height = '4px');
+
+            // Leave meeting
+            const meetingId = document.getElementById('meetingId').value;
+            socket.emit('leave_meeting', {
+                meeting_id: meetingId,
+                participant_id: participantId
+            });
+
+            showToast('Recording stopped', 'info');
+        }
+
+        // Audio visualization
+        function visualize() {
+            if (!analyser || !isRecording) return;
+
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            analyser.getByteFrequencyData(dataArray);
+
+            visualizerBars.forEach((bar, i) => {
+                const value = dataArray[i] || 0;
+                bar.style.height = Math.max(4, value / 4) + 'px';
+            });
+
+            requestAnimationFrame(visualize);
+        }
+
+        // Toggle recording
+        recordBtn.addEventListener('click', () => {
+            if (isRecording) {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        });
+
+        // Clear transcript
+        clearBtn.addEventListener('click', () => {
+            transcriptContainer.innerHTML = `
+                <div class="empty-state" id="emptyState">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+                    </svg>
+                    <p>Click "Start Recording" to begin transcription</p>
+                    <p style="font-size: 0.875rem; margin-top: 8px;">Make sure your microphone is enabled</p>
+                </div>
+            `;
+            segmentCount = 0;
+            wordCount = 0;
+            updateStats();
+        });
+
+        // Export transcript
+        exportBtn.addEventListener('click', () => {
+            const segments = document.querySelectorAll('.transcript-segment');
+            let text = `Transcript - ${new Date().toLocaleString()}\n`;
+            text += `Meeting ID: ${document.getElementById('meetingId').value}\n\n`;
+
+            segments.forEach(segment => {
+                const speaker = segment.querySelector('.segment-speaker')?.textContent || '';
+                const content = segment.querySelector('.segment-text')?.textContent || '';
+                const translation = segment.querySelector('.translation-text')?.textContent || '';
+                
+                text += `[${speaker}]: ${content}\n`;
+                if (translation) {
+                    text += `  → ${translation}\n`;
+                }
+                text += '\n';
+            });
+
+            const blob = new Blob([text], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `transcript-${Date.now()}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+
+            showToast('Transcript exported', 'success');
+        });
+
+        // Initialize
+        connectSocket();
+    </script>
+</body>
+</html>

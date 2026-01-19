@@ -1,0 +1,235 @@
+version: "3.9"
+
+# =============================================================================
+# AGORA - Multilingual Video Conferencing Platform
+# =============================================================================
+# Architecture:
+#   Jitsi Meet (WebRTC) → Jigasi → Audio Bridge → Transcription → AI Gateway
+#
+# Services:
+#   - web, prosody, jicofo, jvb: Jitsi Meet core
+#   - jigasi: Audio capture from conferences
+#   - audio-bridge: Buffers and forwards audio chunks
+#   - transcription: Whisper + Argos Translate
+#   - ai-gateway: Event hub for AI note-takers
+# =============================================================================
+
+services:
+  # -----------------------------
+  # JITSI CORE
+  # -----------------------------
+  web:
+    image: jitsi/web:stable
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./jitsi-config/web:/config
+      - ./jitsi-config/web/custom:/usr/share/jitsi-meet/custom
+    env_file:
+      - .env
+    environment:
+      - ENABLE_TRANSCRIPTIONS=true
+      - ENABLE_PREJOIN_PAGE=true
+    depends_on:
+      - prosody
+      - jicofo
+      - jvb
+    networks:
+      - agora-net
+
+  prosody:
+    image: jitsi/prosody:stable
+    restart: unless-stopped
+    volumes:
+      - ./jitsi-config/prosody:/config
+      - ./jitsi-config/prosody/prosody-plugins-custom:/prosody-plugins-custom
+    env_file:
+      - .env
+    environment:
+      # Enable internal components to connect
+      - JIGASI_XMPP_USER=jigasi
+      - JIGASI_XMPP_PASSWORD=${JIGASI_XMPP_PASSWORD:-jigasipassword}
+    networks:
+      - agora-net
+
+  jicofo:
+    image: jitsi/jicofo:stable
+    restart: unless-stopped
+    volumes:
+      - ./jitsi-config/jicofo:/config
+    env_file:
+      - .env
+    depends_on:
+      - prosody
+    networks:
+      - agora-net
+
+  jvb:
+    image: jitsi/jvb:stable
+    restart: unless-stopped
+    ports:
+      - "10000:10000/udp"
+      - "4443:4443"
+    volumes:
+      - ./jitsi-config/jvb:/config
+    env_file:
+      - .env
+    depends_on:
+      - prosody
+    networks:
+      - agora-net
+
+  # -----------------------------
+  # JIGASI (AUDIO CAPTURE)
+  # -----------------------------
+  # Jigasi connects to conferences and can stream audio
+  # to our transcription pipeline
+  jigasi:
+    image: jitsi/jigasi:stable
+    restart: unless-stopped
+    volumes:
+      - ./jitsi-config/jigasi:/config
+    env_file:
+      - .env
+    environment:
+      # Point Jigasi to our transcription service
+      - JIGASI_TRANSCRIBER_ADVERTISE_URL=http://audio-bridge:9001/audio/push
+      - JIGASI_TRANSCRIBER_RECORD_AUDIO=true
+      - JIGASI_TRANSCRIBER_SEND_TXT=false
+      # XMPP connection
+      - XMPP_SERVER=prosody
+      - JIGASI_XMPP_USER=jigasi
+      - JIGASI_XMPP_PASSWORD=${JIGASI_XMPP_PASSWORD:-jigasipassword}
+    depends_on:
+      - prosody
+      - audio-bridge
+    networks:
+      - agora-net
+
+  # -----------------------------
+  # AUDIO BRIDGE
+  # -----------------------------
+  # Bridges Jigasi audio to transcription service
+  # Handles buffering and chunking for optimal transcription
+  audio-bridge:
+    build: ./audio-bridge
+    restart: unless-stopped
+    ports:
+      - "9001:9001"           # HTTP/WebSocket API
+      - "5004:5004/udp"       # RTP audio receiver
+    environment:
+      - TRANSCRIPTION_URL=http://transcription:9000
+      - AI_GATEWAY_URL=http://ai-gateway:9100
+      - SAMPLE_RATE=16000
+      - CHUNK_DURATION_MS=5000
+      - RTP_LISTEN_PORT=5004
+      - DEBUG=false
+    depends_on:
+      - transcription
+      - ai-gateway
+    networks:
+      - agora-net
+
+  # -----------------------------
+  # TRANSCRIPTION SERVICE
+  # -----------------------------
+  # Real-time transcription with faster-whisper
+  # Translation with Argos Translate
+  transcription:
+    build: ./transcription
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    volumes:
+      # Persist Whisper models to avoid re-downloading
+      - whisper-models:/root/.cache/huggingface
+      # Persist Argos Translate packages
+      - argos-packages:/root/.local/share/argos-translate
+    environment:
+      - WHISPER_MODEL=small
+      - MODEL_DEVICE=cpu
+      - COMPUTE_TYPE=int8
+      - AI_GATEWAY_URL=http://ai-gateway:9100
+      - DEBUG=false
+    deploy:
+      resources:
+        limits:
+          # Whisper needs significant memory
+          memory: 4G
+        reservations:
+          memory: 2G
+    networks:
+      - agora-net
+
+  # -----------------------------
+  # AI GATEWAY (NOTES + WEBHOOKS)
+  # -----------------------------
+  # Central hub for meeting events and AI integrations
+  ai-gateway:
+    build: ./ai-gateway
+    restart: unless-stopped
+    ports:
+      - "9100:9100"
+    environment:
+      - DEBUG=false
+    networks:
+      - agora-net
+
+  # -----------------------------
+  # ADMIN BACKEND
+  # -----------------------------
+  # Flask API for meetings, users, branding, calendar
+  admin:
+    build: ./admin
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    volumes:
+      - admin-data:/app/data
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-your-secret-key-change-in-production}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - FRONTEND_URL=http://localhost:3000
+      - JITSI_BASE_URL=http://localhost:8443
+    networks:
+      - agora-net
+
+  # -----------------------------
+  # FRONTEND
+  # -----------------------------
+  # Next.js frontend with Tailwind CSS
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_JITSI_HOST=localhost:8443
+      - NEXT_PUBLIC_API_URL=http://admin:5000
+      - NEXT_PUBLIC_TRANSCRIPTION_WS=ws://localhost:9000
+    depends_on:
+      - admin
+      - transcription
+    networks:
+      - agora-net
+
+# -----------------------------
+# NETWORKS
+# -----------------------------
+networks:
+  agora-net:
+    driver: bridge
+
+# -----------------------------
+# VOLUMES
+# -----------------------------
+volumes:
+  # Persist Whisper models across restarts
+  whisper-models:
+  # Persist Argos translation packages
+  argos-packages:
+  # Persist admin database
+  admin-data:
